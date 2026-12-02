@@ -6,7 +6,7 @@ pkgroot=$2
 shift 2
 
 missing=""
-for spec in xz:xz tar:tar curl:curl sha256sum:coreutils ar:binutils objdump:binutils xbps-rindex:xbps xbps-create:xbps; do
+for spec in xz:xz zstd:zstd gzip:gzip bzip2:bzip2 tar:tar curl:curl sha256sum:coreutils ar:binutils objdump:binutils xbps-rindex:xbps xbps-create:xbps; do
     command -v "${spec%%:*}" >/dev/null 2>&1 || missing="$missing ${spec##*:}"
 done
 if ! printf 'x\n' | grep -P 'x' >/dev/null 2>&1; then
