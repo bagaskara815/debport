@@ -1,4 +1,7 @@
 # debport watchlist — one entry per line: <owner>/<repo>|<asset glob>|<extra xdeb flags>
+# First field may also be an APT Packages index URL (ending in /Packages, /Packages.gz, or /Packages.xz
+# under /dists/...); then the highest Debian version whose Filename basename matches the glob is
+# downloaded (SHA256-verified if present) and recorded as state.
 # First field may also be an HTTP pool directory URL (ending in /); then the newest
 # filename matching the glob (version sort) is downloaded and recorded as state.
 # First field ending in .deb is a direct file link: it is downloaded, its Version
@@ -14,4 +17,4 @@ https://files2.freedownloadmanager.org/6/latest/freedownloadmanager.deb|*|
 https://packages.microsoft.com/repos/edge/pool/main/m/microsoft-edge-stable/|microsoft-edge-stable_*_amd64.deb|
 AnInsomniacy/rayburst|Rayburst_*_amd64.deb|
 anefzaoui/misterdownloadmanager|MisterDownloadManager-*-linux-x86_64.deb|
-https://apt.ladybird.org/pool/main/l/ladybird/|ladybird_*~ubuntu24.04_amd64.deb|
+https://apt.ladybird.org/dists/noble/main/binary-amd64/Packages|ladybird_*~ubuntu24.04_amd64.deb|

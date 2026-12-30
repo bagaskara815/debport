@@ -150,10 +150,118 @@ verify_dry_run() {
     ' _ "$repo_arg" "$REPO_URL" "$pkg"
 }
 
+# Select the newest matching package stanza from an APT Packages index file.
+# Prints "<filename>\t<version>\t<sha256>" for the highest Debian version whose
+# Filename basename matches glob.
+apt_latest_entry() {
+    local index_file=$1 glob=$2
+    python3 - "$index_file" "$glob" <<'PYEOF'
+import fnmatch, os, re, sys
+
+index_path, pattern = sys.argv[1], sys.argv[2]
+
+def split_epoch(ver):
+    if ":" in ver:
+        ep, rest = ver.split(":", 1)
+        if ep.isdigit():
+            return int(ep), rest
+    return 0, ver
+
+def split_rev(ver):
+    if "-" in ver:
+        return ver.rsplit("-", 1)
+    return ver, "0"
+
+def cmp_part(a, b):
+    def order(ch):
+        if ch == "~":
+            return -1
+        if ch == "":
+            return 0
+        if ch.isalpha():
+            return ord(ch)
+        return ord(ch) + 256
+
+    i = j = 0
+    na, nb = len(a), len(b)
+    while i < na or j < nb:
+        while (i < na and not a[i].isdigit()) or (j < nb and not b[j].isdigit()):
+            ca = a[i] if i < na else ""
+            cb = b[j] if j < nb else ""
+            oa, ob = order(ca), order(cb)
+            if oa != ob:
+                return -1 if oa < ob else 1
+            if i < na:
+                i += 1
+            if j < nb:
+                j += 1
+        si = i
+        while i < na and a[i].isdigit():
+            i += 1
+        sj = j
+        while j < nb and b[j].isdigit():
+            j += 1
+        va = int(a[si:i]) if i > si else 0
+        vb = int(b[sj:j]) if j > sj else 0
+        if va != vb:
+            return -1 if va < vb else 1
+    return 0
+
+def cmp_deb_ver(v1, v2):
+    e1, r1 = split_epoch(v1)
+    e2, r2 = split_epoch(v2)
+    if e1 != e2:
+        return -1 if e1 < e2 else 1
+    u1, d1 = split_rev(r1)
+    u2, d2 = split_rev(r2)
+    c = cmp_part(u1, u2)
+    if c != 0:
+        return c
+    return cmp_part(d1, d2)
+
+text = open(index_path, "r", encoding="utf-8", errors="replace").read()
+text = text.replace("\r\n", "\n").replace("\r", "\n")
+
+best = None
+for block in re.split(r"\n\s*\n", text):
+    fields = {}
+    last_key = None
+    for line in block.split("\n"):
+        if not line:
+            continue
+        if line[0] in (" ", "\t"):
+            continue
+        if ":" not in line:
+            continue
+        k, v = line.split(":", 1)
+        last_key = k.strip().lower()
+        fields[last_key] = v.strip()
+    fn = fields.get("filename", "")
+    ver = fields.get("version", "")
+    sha = fields.get("sha256", "")
+    if not fn or not ver:
+        continue
+    if fn.startswith("/") or ".." in fn.split("/"):
+        continue
+    if not fnmatch.fnmatchcase(os.path.basename(fn), pattern):
+        continue
+    if sha and not re.fullmatch(r"[0-9a-fA-F]{64}", sha):
+        sys.exit(f"ERROR: invalid SHA256 value '{sha}' for {fn}")
+    if best is None or cmp_deb_ver(ver, best[1]) > 0:
+        best = (fn, ver, sha.lower())
+
+if best is None:
+    sys.exit(1)
+
+print("\t".join(best))
+PYEOF
+}
+
 convert_one() {
     local repo=$1 glob=$2
     shift 2
     local tag dir statefile tmpdeb html dbf pkn pkv pkgver expected attempt release_assets aid aname
+    local apt_base apt_index_tmp apt_plain_tmp apt_entry apt_filename apt_version apt_sha256
     local -a deb_files
 
     case "$repo" in
@@ -167,6 +275,34 @@ convert_one() {
                 echo "skip $repo@$tag"
                 return 0
             fi
+            ;;
+        https://*/Packages|http://*/Packages|https://*/Packages.gz|http://*/Packages.gz|https://*/Packages.xz|http://*/Packages.xz)
+            statefile="state/${repo//\//_}.txt"
+            apt_base=${repo%%/dists/*}
+            if [ "$apt_base" = "$repo" ] || [ -z "$apt_base" ]; then
+                echo "::error::cannot derive APT repository base URL from '$repo' (expected .../dists/.../Packages*)" >&2
+                return 1
+            fi
+            apt_index_tmp=$(mktemp) || return 1
+            apt_plain_tmp=$(mktemp) || { rm -f "$apt_index_tmp"; return 1; }
+            if ! curl --retry 3 -fsSL -o "$apt_index_tmp" "$repo"; then
+                rm -f "$apt_index_tmp" "$apt_plain_tmp"
+                return 1
+            fi
+            case "$repo" in
+                *.gz) gzip -dc "$apt_index_tmp" > "$apt_plain_tmp" || { rm -f "$apt_index_tmp" "$apt_plain_tmp"; return 1; } ;;
+                *.xz) xz -dc "$apt_index_tmp" > "$apt_plain_tmp" || { rm -f "$apt_index_tmp" "$apt_plain_tmp"; return 1; } ;;
+                *) mv "$apt_index_tmp" "$apt_plain_tmp" || { rm -f "$apt_index_tmp" "$apt_plain_tmp"; return 1; } ;;
+            esac
+            rm -f "$apt_index_tmp"
+            if ! apt_entry=$(apt_latest_entry "$apt_plain_tmp" "$glob"); then
+                rm -f "$apt_plain_tmp"
+                echo "::error::glob '$glob' matched nothing in $repo" >&2
+                return 1
+            fi
+            rm -f "$apt_plain_tmp"
+            IFS=$'\t' read -r apt_filename apt_version apt_sha256 <<< "$apt_entry"
+            tag=${apt_filename##*/}
             ;;
         https://*|http://*)
             statefile="state/${repo//\//_}.txt"
@@ -201,6 +337,13 @@ convert_one() {
         https://*.deb|http://*.deb)
             mv "$tmpdeb" "$dir/debs/${repo##*/}" || return 1
             deb_files=("$dir/debs/${repo##*/}")
+            ;;
+        https://*/Packages|http://*/Packages|https://*/Packages.gz|http://*/Packages.gz|https://*/Packages.xz|http://*/Packages.xz)
+            curl --retry 3 -fsSL -o "$dir/debs/$tag" "${apt_base}/${apt_filename}" || return 1
+            if [ -n "$apt_sha256" ]; then
+                printf '%s  %s\n' "$apt_sha256" "$dir/debs/$tag" | sha256sum -c - || return 1
+            fi
+            deb_files=("$dir/debs/$tag")
             ;;
         https://*|http://*)
             curl --retry 3 -fsSL -o "$dir/debs/$tag" "$repo$tag" || return 1

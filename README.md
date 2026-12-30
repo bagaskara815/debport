@@ -59,6 +59,7 @@ Add one line to [`watchlist.txt`](watchlist.txt):
 | Source form | Example | Update detection |
 | --- | --- | --- |
 | GitHub releases (`owner/repo`) | `imputnet/helium-linux\|*_amd64.deb\|` | latest release tag |
+| APT `Packages` index (`.../dists/.../Packages`, `.gz`, `.xz`) | `https://apt.ladybird.org/dists/noble/main/binary-amd64/Packages\|ladybird_*~ubuntu24.04_amd64.deb\|` | highest matching Debian `Version` (filename recorded; SHA-256 verified when listed) |
 | HTTP directory pool (ends in `/`) | `https://repo.librewolf.net/pool/\|librewolf-*x86_64-deb.deb\|` | newest matching filename (version sort) |
 | Direct `.deb` link | `https://example.com/dist/foo_1.2_amd64.deb\|*\|` | the URL itself (re-runs when the URL changes) |
 
